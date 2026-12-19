@@ -163,11 +163,21 @@ pub enum Error {
     /// on heavy token contracts. Chunk the ids client-side.
     BatchSizeExceeded = 34,
 
-    // --- Withdrawal math ---
-    /// A proportional split (`split_proportional`) could not be computed for
-    /// the given `(total, num, den)` inputs, e.g. `den == 0` or the scaled
-    /// product overflowed. Replaces the raw `panic!` in `withdrawal_math`.
-    SplitProportionalFailed = 35,
+    // --- Input boundary validation ---
+    /// A caller-supplied timestamp is negative or otherwise out of the valid
+    /// range for the accrual clock (e.g. `now < 0`).
+    InvalidTimestamp = 35,
+    /// A caller-supplied duration is negative or exceeds the supported range.
+    InvalidDuration = 36,
+    /// A caller-supplied identifier (e.g. stream id) is empty or malformed.
+    EmptyIdentifier = 37,
+    /// A caller-supplied payload exceeds the maximum supported size.
+    PayloadTooLarge = 38,
+    /// A caller-supplied collection contains duplicate entries.
+    DuplicateEntry = 39,
+    /// A caller-supplied argument is malformed and cannot be decoded or
+    /// interpreted.
+    MalformedInput = 40,
 }
 
 impl Error {
