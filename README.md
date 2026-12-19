@@ -514,3 +514,12 @@ Migrating from the pre-rewrite contract? See [docs/MIGRATION.md](docs/MIGRATION.
 
 <!-- handsoff-issue-642 -->
 - #642: feat(governance): enforce strict input boundary validation and structured errors in contracts/governance/src/lib.rs
+
+
+<!-- handsoff-issue-589 -->
+
+- #589: perf(abi-drift-check): optimize execution footprint and redundant allocations in script/abi-drift-check.py
+
+<!-- handsoff-issue-590 -->
+
+- #590: perf(validate-doc-alignment): optimize execution footprint and redundant allocations in script/validate-doc-alignment.py
