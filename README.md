@@ -514,3 +514,8 @@ Migrating from the pre-rewrite contract? See [docs/MIGRATION.md](docs/MIGRATION.
 
 <!-- handsoff-issue-642 -->
 - #642: feat(governance): enforce strict input boundary validation and structured errors in contracts/governance/src/lib.rs
+
+
+<!-- handsoff-issue-636 -->
+
+- #636: refactor(governance): convert raw panic! at contracts/governance/src/lib.rs:2239 into structured contract error
