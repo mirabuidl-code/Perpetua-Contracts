@@ -79,7 +79,8 @@ pub fn calculate_bps_payout(total: i128, bps: u32) -> Result<FractionalSplit, Er
     if bps > 10_000 {
         return Err(Error::InvalidConfig);
     }
-    calculate_fractional_payout(total, bps as i128, 10_000)
+    let numerator = i128::try_from(bps).map_err(|_| Error::Overflow)?;
+    calculate_fractional_payout(total, numerator, 10_000)
 }
 
 #[cfg(test)]
@@ -214,5 +215,25 @@ mod tests {
     fn bps_floors_fractional_result() {
         let split = calculate_bps_payout(1, 1).unwrap();
         assert_eq!(split, FractionalSplit { payout: 0, remainder: 1 });
+    }
+
+    #[test]
+    fn bps_u32_max_is_rejected_not_truncated() {
+        assert_eq!(
+            calculate_bps_payout(i128::MAX, u32::MAX),
+            Err(Error::InvalidConfig)
+        );
+    }
+
+    #[test]
+    fn fractional_i128_max_boundaries_are_conservative() {
+        assert_eq!(
+            calculate_fractional_payout(i128::MAX, 0, i128::MAX).unwrap(),
+            FractionalSplit { payout: 0, remainder: i128::MAX }
+        );
+        assert_eq!(
+            calculate_fractional_payout(i128::MAX, i128::MAX, i128::MAX).unwrap(),
+            FractionalSplit { payout: i128::MAX, remainder: 0 }
+        );
     }
 }
