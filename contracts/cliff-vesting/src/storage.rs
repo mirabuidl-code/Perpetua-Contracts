@@ -27,30 +27,20 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 pub const TTL_BUFFER_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// Minimum floor TTL for a schedule entry (~30 days + 10% drift margin).
-pub const MIN_SCHEDULE_TTL_LEDGERS: u32 = {
-    let with_headroom = TTL_BUFFER_SECONDS * 11 / 10;
-    let ledgers = (with_headroom + SECONDS_PER_LEDGER - 1) / SECONDS_PER_LEDGER;
-    if ledgers > u32::MAX as u64 {
-        u32::MAX
-    } else {
-        ledgers as u32
-    }
-};
+pub const MIN_SCHEDULE_TTL_LEDGERS: u32 = 570_240;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 /// Ceiling division: `ceil(seconds / SECONDS_PER_LEDGER)`.
-pub fn seconds_to_ledgers(seconds: u64) -> u32 {
+pub fn seconds_to_ledgers(seconds: u64) -> Result<u32, Error> {
     let ledgers = seconds
-        .saturating_add(SECONDS_PER_LEDGER - 1)
-        .saturating_div(SECONDS_PER_LEDGER);
-    if ledgers > u32::MAX as u64 {
-        u32::MAX
-    } else {
-        ledgers as u32
-    }
+        .checked_add(SECONDS_PER_LEDGER - 1)
+        .ok_or(Error::Overflow)?
+        .checked_div(SECONDS_PER_LEDGER)
+        .ok_or(Error::Overflow)?;
+    u32::try_from(ledgers).map_err(|_| Error::Overflow)
 }
 
 /// Network's current maximum entry TTL.
@@ -124,7 +114,7 @@ pub fn schedule_count(env: &Env) -> u64 {
 // ---------------------------------------------------------------------------
 
 /// How many ledgers to keep a schedule entry alive at `now`.
-pub fn ttl_target_ledgers(env: &Env, schedule: &VestingSchedule) -> u32 {
+pub fn ttl_target_ledgers(env: &Env, schedule: &VestingSchedule) -> Result<u32, Error> {
     let now = env.ledger().timestamp();
 
     // Account for in-progress pause: the effective end slides forward.
@@ -137,9 +127,12 @@ pub fn ttl_target_ledgers(env: &Env, schedule: &VestingSchedule) -> u32 {
         });
 
     let remaining = effective_end.saturating_sub(now);
-    let target = seconds_to_ledgers(remaining.saturating_add(TTL_BUFFER_SECONDS));
+    let target_seconds = remaining
+        .checked_add(TTL_BUFFER_SECONDS)
+        .ok_or(Error::Overflow)?;
+    let target = seconds_to_ledgers(target_seconds)?;
     let floored = target.max(MIN_SCHEDULE_TTL_LEDGERS);
-    floored.min(max_entry_ttl(env))
+    Ok(floored.min(max_entry_ttl(env)))
 }
 
 /// Read a schedule for a mutating call, extending its TTL.
@@ -150,7 +143,7 @@ pub fn load_schedule(env: &Env, schedule_id: u64) -> Result<VestingSchedule, Err
         .persistent()
         .get(&key)
         .ok_or(Error::ScheduleNotFound)?;
-    extend_schedule(env, schedule_id, &schedule);
+    extend_schedule(env, schedule_id, &schedule)?;
     Ok(schedule)
 }
 
@@ -168,20 +161,21 @@ pub fn peek_schedule(env: &Env, schedule_id: u64) -> Result<VestingSchedule, Err
 }
 
 /// Write a schedule and extend its TTL.
-pub fn save_schedule(env: &Env, schedule_id: u64, schedule: &VestingSchedule) {
+pub fn save_schedule(env: &Env, schedule_id: u64, schedule: &VestingSchedule) -> Result<(), Error> {
     let key = DataKey::Schedule(schedule_id);
     env.storage().persistent().set(&key, schedule);
-    extend_schedule(env, schedule_id, schedule);
+    extend_schedule(env, schedule_id, schedule)
 }
 
 /// Extend a schedule's persistent TTL.
-pub fn extend_schedule(env: &Env, schedule_id: u64, schedule: &VestingSchedule) {
-    let target = ttl_target_ledgers(env, schedule);
+pub fn extend_schedule(env: &Env, schedule_id: u64, schedule: &VestingSchedule) -> Result<(), Error> {
+    let target = ttl_target_ledgers(env, schedule)?;
     env.storage().persistent().extend_ttl(
         &DataKey::Schedule(schedule_id),
         target,
         target,
     );
+    Ok(())
 }
 
 /// Return `true` if the persistent entry for `schedule_id` exists.
@@ -230,27 +224,26 @@ mod tests {
 
     #[test]
     fn seconds_to_ledgers_zero_is_zero() {
-        assert_eq!(seconds_to_ledgers(0), 0);
+        assert_eq!(seconds_to_ledgers(0).unwrap(), 0);
     }
 
     #[test]
     fn seconds_to_ledgers_rounds_up() {
-        assert_eq!(seconds_to_ledgers(1), 1);
-        assert_eq!(seconds_to_ledgers(5), 1);
-        assert_eq!(seconds_to_ledgers(6), 2);
-        assert_eq!(seconds_to_ledgers(10), 2);
-        assert_eq!(seconds_to_ledgers(11), 3);
+        assert_eq!(seconds_to_ledgers(1).unwrap(), 1);
+        assert_eq!(seconds_to_ledgers(5).unwrap(), 1);
+        assert_eq!(seconds_to_ledgers(6).unwrap(), 2);
+        assert_eq!(seconds_to_ledgers(10).unwrap(), 2);
+        assert_eq!(seconds_to_ledgers(11).unwrap(), 3);
     }
 
     #[test]
-    fn seconds_to_ledgers_saturates_at_u32_max() {
-        assert_eq!(seconds_to_ledgers(u64::MAX), u32::MAX);
-        // Just past the u32::MAX ledger boundary.
-        let over = (u32::MAX as u64) * SECONDS_PER_LEDGER + 1;
-        assert_eq!(seconds_to_ledgers(over), u32::MAX);
-        // Exactly at the boundary stays within range.
-        let exact = (u32::MAX as u64) * SECONDS_PER_LEDGER;
-        assert_eq!(seconds_to_ledgers(exact), u32::MAX);
+    fn seconds_to_ledgers_u32_boundary_and_overflow() {
+        let exact = u64::from(u32::MAX) * SECONDS_PER_LEDGER;
+        assert_eq!(seconds_to_ledgers(exact).unwrap(), u32::MAX);
+
+        let over = exact + 1;
+        assert_eq!(seconds_to_ledgers(over), Err(Error::Overflow));
+        assert_eq!(seconds_to_ledgers(u64::MAX), Err(Error::Overflow));
     }
 
     // -----------------------------------------------------------------------
